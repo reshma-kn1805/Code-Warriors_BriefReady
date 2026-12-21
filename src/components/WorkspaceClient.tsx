@@ -22,7 +22,6 @@ import {
   IconClock,
   IconCopy,
   IconRedo,
-  IconShield,
   IconSidebarToggle,
   IconSparkle,
   IconTrash,
@@ -30,6 +29,7 @@ import {
   IconWorkspace,
 } from "./icons";
 import { ManuscriptPanel } from "./ManuscriptPanel";
+import { ProofLockBadge } from "./ProofLockBadge";
 import { QuestionsTab } from "./QuestionsTab";
 import { ReadinessRing } from "./ReadinessRing";
 import { StatusPill } from "./StatusPill";
@@ -60,6 +60,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
   const [pulsingCardId, setPulsingCardId] = useState<string | null>(null);
   const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
   const [cleared, setCleared] = useState(false);
+  const [inlineBanner, setInlineBanner] = useState<string | null>(null);
   const [hasHydrated, setHasHydrated] = useState(() => Boolean(initialSample));
 
   const sampleMenuRef = useRef<HTMLDivElement>(null);
@@ -161,7 +162,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
     notify("Redid change.", "info");
   }
 
-  function handleAnalyze(textOverride?: string) {
+  async function handleAnalyze(textOverride?: string) {
     const targetText = (textOverride ?? inputText).trim();
     if (!targetText) {
       notify("Paste a client request first.", "warning");
@@ -174,21 +175,49 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
 
     setIsLoading(true);
     setCleared(false);
+    setInlineBanner(null);
     setActiveMarkerId(null);
 
-    // Phase 1 runs deterministic offline engine synchronously with a brief skeleton transition
-    window.setTimeout(() => {
-      const result = runOfflineAnalysis(targetText);
+    try {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 22_000);
+      const response = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: targetText }),
+        signal: controller.signal,
+      });
+      window.clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const result = (await response.json()) as AnalysisResult;
       commitAnalysis(result);
       setIsEditingInput(false);
       setActiveTab("review");
       setMobileView("review");
-      setIsLoading(false);
-      notify(
-        `Review ready — ${result.proofLock.verified}/${result.proofLock.total} quotes verified (Offline mode).`,
-        "success"
+      if (result.engine === "llm") {
+        notify(`Review ready via ${result.providerName} — ${result.proofLock.verified}/${result.proofLock.total} quotes verified.`);
+      } else {
+        notify(`Review ready in Offline mode — ${result.proofLock.verified}/${result.proofLock.total} quotes verified.`);
+      }
+    } catch {
+      // Never show a blank error: fall back seamlessly to deterministic client engine
+      const fallback = runOfflineAnalysis(
+        targetText,
+        "Network unavailable — analysed locally in Offline mode."
       );
-    }, 180);
+      commitAnalysis(fallback);
+      setIsEditingInput(false);
+      setActiveTab("review");
+      setMobileView("review");
+      setInlineBanner("Could not reach the server route. Completed locally in Offline mode.");
+      notify("Completed locally in Offline mode.", "info");
+    } finally {
+      setIsLoading(false);
+    }
   }
 
   function handleLoadSample(sample: SampleRequest) {
@@ -656,22 +685,15 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
                       <ReadinessRing fields={analysis.fields} />
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className="mono-label inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1"
-                          style={{
-                            color: "var(--confirmed)",
-                            borderColor: "var(--confirmed-border)",
-                            backgroundColor: "var(--confirmed-tint)",
-                          }}
-                        >
-                          <IconShield size={12} />
-                          <span>
-                            Verified {analysis.proofLock.verified}/{analysis.proofLock.total} quotes
-                          </span>
-                        </span>
+                        <ProofLockBadge
+                          verified={analysis.proofLock.verified}
+                          total={analysis.proofLock.total}
+                          downgraded={analysis.proofLock.downgraded}
+                        />
 
-                        {analysis.engine === "offline" && (
+                        {analysis.engine === "offline" ? (
                           <span
+                            title={analysis.fallbackReason ?? "Deterministic offline engine active"}
                             className="mono-label inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1"
                             style={{
                               color: "var(--muted)",
@@ -680,6 +702,17 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
                             }}
                           >
                             Offline mode
+                          </span>
+                        ) : (
+                          <span
+                            className="mono-label inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1"
+                            style={{
+                              color: "var(--brand-text-a)",
+                              borderColor: "var(--border-strong)",
+                              backgroundColor: "var(--surface-2)",
+                            }}
+                          >
+                            {analysis.providerName}
                           </span>
                         )}
                       </div>
@@ -731,6 +764,28 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
                       })}
                     </div>
                   </div>
+
+                  {/* Calm inline fallback banner with Retry */}
+                  {inlineBanner && (
+                    <div
+                      role="status"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs"
+                      style={{
+                        backgroundColor: "var(--surface-2)",
+                        borderColor: "var(--border-strong)",
+                        color: "var(--muted)",
+                      }}
+                    >
+                      <span>{inlineBanner}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleAnalyze()}
+                        className="br-btn-secondary !min-h-[34px] !px-3 !py-1 text-xs"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
 
                   {/* Prompt injection warning banner */}
                   {analysis.promptInjectionDetected && (
