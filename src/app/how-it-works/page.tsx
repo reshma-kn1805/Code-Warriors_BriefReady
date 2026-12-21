@@ -52,8 +52,9 @@ export default function HowItWorksPage() {
           <div className="flex items-center gap-2.5">
             <PrintButton />
             <ThemeToggle compact />
-            <Link href="/app" className="br-btn-primary !min-h-[40px] !px-4 !py-2 text-xs sm:text-sm">
-              <span>Open workspace</span>
+            <Link href="/app" className="br-btn-primary !min-h-[40px] !px-3.5 !py-2 text-xs whitespace-nowrap sm:!px-4 sm:text-sm">
+              <span className="sm:hidden">Workspace</span>
+              <span className="hidden sm:inline">Open workspace</span>
             </Link>
           </div>
         </div>

@@ -49,11 +49,13 @@ export function ManuscriptPanel({
     const occupied: Array<{ start: number; end: number }> = [];
     const spans: MarkerSpan[] = [];
 
-    // Collect markers from fields and interpretation forks
+    // Collect unique markers from fields and interpretation forks
     const candidates: Array<{ markerId: number; quote: string; status: "confirmed" | "unclear"; label: string }> = [];
+    const seenMarkerIds = new Set<number>();
 
     for (const field of analysis.fields) {
-      if (field.markerId && field.quote && field.quoteVerified && field.status !== "missing") {
+      if (field.markerId && field.quote && field.quoteVerified && field.status !== "missing" && !seenMarkerIds.has(field.markerId)) {
+        seenMarkerIds.add(field.markerId);
         candidates.push({
           markerId: field.markerId,
           quote: field.quote,
@@ -64,7 +66,8 @@ export function ManuscriptPanel({
     }
 
     for (const fork of analysis.forks) {
-      if (fork.markerId && fork.quote && fork.quoteVerified) {
+      if (fork.markerId && fork.quote && fork.quoteVerified && !seenMarkerIds.has(fork.markerId)) {
+        seenMarkerIds.add(fork.markerId);
         candidates.push({
           markerId: fork.markerId,
           quote: fork.quote,
@@ -111,16 +114,16 @@ export function ManuscriptPanel({
     <section aria-label="Original client request" className="manuscript-sheet flex h-full flex-col overflow-hidden">
       {/* Header strip */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5"
+        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-3 sm:px-5"
         style={{ borderColor: "var(--border)" }}
       >
-        <div className="flex items-center gap-2.5 pl-6 sm:pl-9">
-          <span className="mono-label" style={{ color: "var(--muted)" }}>
+        <div className="flex min-w-0 items-center gap-2 pl-7 sm:pl-9">
+          <span className="mono-label truncate" style={{ color: "var(--muted)" }}>
             Original Request
           </span>
           {analysis && !isEditingInput && (
             <span
-              className="rounded-full px-2 py-0.5 font-mono text-[11px]"
+              className="hidden rounded-full px-2 py-0.5 font-mono text-[11px] sm:inline-block"
               style={{ backgroundColor: "var(--surface-3)", color: "var(--muted)" }}
             >
               Read-only
@@ -167,7 +170,7 @@ export function ManuscriptPanel({
         <div className="manuscript-margin-line" aria-hidden="true" />
 
         {showReadOnly ? (
-          <div className="py-6 pr-5 pl-12 text-[17px] leading-[1.72] sm:pr-7 sm:pl-16 sm:text-[18px] lg:text-[19px]">
+          <div className="py-6 pr-5 pl-12 text-[16px] leading-[1.95] sm:pr-7 sm:pl-16 sm:text-[18px]">
             <p className="whitespace-pre-wrap break-words" style={{ color: "var(--text)" }}>
               {segments.map((seg, i) => {
                 if (seg.type === "text") {

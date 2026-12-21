@@ -26,6 +26,7 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://briefready-rosy.vercel.app"),
   title: {
     default: "BriefReady — Turn vague client requests into verified project briefs",
     template: "%s · BriefReady",
@@ -59,10 +60,16 @@ export const viewport: Viewport = {
   ],
 };
 
-// Runs before paint to honor saved preference or prefers-color-scheme without flash
+// Runs before paint to honor ?theme= param, saved preference, or prefers-color-scheme without flash
 const themeInitScript = `
 (function() {
   try {
+    var params = new URLSearchParams(window.location.search);
+    var qt = params.get('theme');
+    if (qt === 'dark' || qt === 'paper') {
+      document.documentElement.setAttribute('data-theme', qt);
+      return;
+    }
     var saved = localStorage.getItem('briefready:theme');
     if (saved === 'dark' || saved === 'paper') {
       document.documentElement.setAttribute('data-theme', saved);

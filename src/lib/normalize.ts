@@ -80,7 +80,10 @@ export function applyProofLock(
   let downgraded = 0;
   let nextMarkerId = 1;
 
-  const lockedFields: BriefField[] = analysis.fields.map((field) => {
+  const lockedFields: BriefField[] = [];
+  const quoteToMarker = new Map<string, number>();
+
+  for (const field of analysis.fields) {
     // User-edited, client-chosen fork, or client-reply fields keep their confirmed state
     // (client-reply quotes are verified against the reply text inside reply-engine).
     if (field.userEdited || field.chosenByClient || field.fromReply) {
@@ -88,63 +91,72 @@ export function applyProofLock(
         total += 1;
         verified += 1;
       }
-      return field;
+      lockedFields.push(field);
+      continue;
     }
 
     if (field.status === "missing") {
-      return {
+      lockedFields.push({
         ...field,
         quote: null,
         quoteVerified: false,
         quoteWarning: null,
         markerId: null,
-      };
+      });
+      continue;
     }
 
     if (!field.quote) {
       if (field.status === "confirmed") {
         total += 1;
         downgraded += 1;
-        return {
+        lockedFields.push({
           ...field,
           status: "unclear",
           value: "To be confirmed",
           quoteVerified: false,
           quoteWarning: UNVERIFIED_QUOTE_WARNING,
           markerId: null,
-        };
+        });
+      } else {
+        lockedFields.push({
+          ...field,
+          quoteVerified: false,
+          quoteWarning: null,
+          markerId: null,
+        });
       }
-      return {
-        ...field,
-        quoteVerified: false,
-        quoteWarning: null,
-        markerId: null,
-      };
+      continue;
     }
 
     total += 1;
     const ok = verifyExactQuote(source, field.quote);
     if (ok) {
       verified += 1;
-      const markerId = nextMarkerId++;
-      return {
+      const normKey = normalizeWhitespace(field.quote).toLowerCase();
+      let markerId = quoteToMarker.get(normKey);
+      if (markerId === undefined) {
+        markerId = nextMarkerId++;
+        quoteToMarker.set(normKey, markerId);
+      }
+      lockedFields.push({
         ...field,
         quoteVerified: true,
         quoteWarning: null,
         markerId,
-      };
+      });
+    } else {
+      downgraded += 1;
+      lockedFields.push({
+        ...field,
+        status: "unclear",
+        value: field.status === "confirmed" ? "To be confirmed" : field.value,
+        quoteVerified: false,
+        quoteWarning: UNVERIFIED_QUOTE_WARNING,
+        markerId: null,
+      });
     }
-
-    downgraded += 1;
-    return {
-      ...field,
-      status: "unclear",
-      value: field.status === "confirmed" ? "To be confirmed" : field.value,
-      quoteVerified: false,
-      quoteWarning: UNVERIFIED_QUOTE_WARNING,
-      markerId: null,
-    };
-  });
+  }
 
   const lockedItems: ExtractedItem[] = analysis.extractedItems.map((item) => {
     if (!item.quote) {

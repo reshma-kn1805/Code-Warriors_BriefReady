@@ -62,11 +62,11 @@ export function ArchitectureDiagram() {
         <text x="783" y="92" textAnchor="middle" fill="var(--text)" fontFamily="var(--font-sans)" fontSize="13" fontWeight="600">Exact-Quote Verifier</text>
         <text x="783" y="111" textAnchor="middle" fill="var(--muted)" fontFamily="var(--font-sans)" fontSize="11">Downgrades unverified claims</text>
 
-        {/* Fallback paths */}
-        <path d="M314 128 V192 H356" stroke="var(--unclear)" strokeWidth="1.4" strokeDasharray="5 4" markerEnd="url(#arr-fb)" />
-        <path d="M532 128 V192 H524" stroke="var(--unclear)" strokeWidth="1.4" strokeDasharray="5 4" />
-        <text x="298" y="164" textAnchor="end" fill="var(--unclear)" fontFamily="var(--font-mono)" fontSize="9">no key / rate limit</text>
-        <text x="546" y="164" textAnchor="start" fill="var(--unclear)" fontFamily="var(--font-mono)" fontSize="9">timeout / invalid JSON</text>
+        {/* Fallback paths (cleanly terminating on the box top/left edges) */}
+        <path d="M314 128 V198 H355" stroke="var(--unclear)" strokeWidth="1.5" strokeDasharray="5 4" markerEnd="url(#arr-fb)" />
+        <path d="M532 128 V157" stroke="var(--unclear)" strokeWidth="1.5" strokeDasharray="5 4" markerEnd="url(#arr-fb)" />
+        <text x="304" y="168" textAnchor="end" fill="var(--unclear)" fontFamily="var(--font-mono)" fontSize="9.5">no key / rate limit</text>
+        <text x="542" y="147" textAnchor="start" fill="var(--unclear)" fontFamily="var(--font-mono)" fontSize="9.5">timeout / invalid JSON</text>
 
         {/* Offline Engine node */}
         <rect x="360" y="162" width="290" height="72" rx="12" fill="var(--unclear-tint)" stroke="var(--unclear-border)" strokeWidth="1.5" />

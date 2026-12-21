@@ -11,7 +11,7 @@ export function PrintButton() {
       className="br-btn-secondary no-print !min-h-[40px] text-xs"
     >
       <IconPrint size={14} />
-      <span>Print / Save PDF</span>
+      <span className="hidden sm:inline">Print / Save PDF</span>
     </button>
   );
 }

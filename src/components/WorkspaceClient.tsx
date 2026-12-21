@@ -730,7 +730,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
               <button
                 type="button"
                 onClick={handleOpenWalkthrough}
-                className="br-btn-secondary !min-h-[40px] !px-3 !py-2 text-xs"
+                className="br-btn-secondary !min-h-[40px] !px-2.5 !py-2 text-xs sm:!px-3"
               >
                 <IconCompass size={14} />
                 <span className="hidden lg:inline">Judge walkthrough</span>
@@ -1317,7 +1317,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
         />
 
         <div
-          className="mobile-action-bar no-print pb-safe fixed right-0 bottom-0 left-0 z-30 flex items-center gap-2 border-t px-4 pt-2.5 backdrop-blur-md md:hidden"
+          className="mobile-action-bar no-print pb-safe fixed right-0 bottom-0 left-0 z-30 flex items-center gap-2 border-t px-3 pt-2.5 backdrop-blur-md md:hidden"
           style={{
             borderColor: "var(--border)",
             backgroundColor: "color-mix(in srgb, var(--bg) 92%, transparent)",
@@ -1327,7 +1327,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
             type="button"
             onClick={() => handleAnalyze()}
             disabled={isLoading || !inputText.trim()}
-            className="br-btn-primary flex-1 text-sm"
+            className="br-btn-primary min-w-0 flex-1 text-sm"
           >
             <span>{isLoading ? "Analysing..." : "Analyse"}</span>
             {!isLoading && <IconArrowRight size={14} />}
@@ -1336,7 +1336,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
             type="button"
             onClick={handleCopyBrief}
             disabled={!analysis}
-            className="br-btn-secondary px-4 text-sm"
+            className="br-btn-secondary shrink-0 px-3.5 text-sm whitespace-nowrap"
           >
             <IconCopy size={15} />
             <span>Copy brief</span>
