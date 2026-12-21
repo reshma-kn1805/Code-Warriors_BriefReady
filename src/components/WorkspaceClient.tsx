@@ -25,6 +25,7 @@ import {
   IconBook,
   IconCheck,
   IconClock,
+  IconCompass,
   IconCopy,
   IconFork,
   IconRedo,
@@ -42,6 +43,7 @@ import { ReplyTab } from "./ReplyTab";
 import { StatusPill } from "./StatusPill";
 import { ThemeToggle } from "./ThemeToggle";
 import { useToast } from "./Toast";
+import { WalkthroughModal } from "./WalkthroughModal";
 
 const STORAGE_KEY = "briefready:workspace:v1";
 
@@ -67,6 +69,8 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
   const [activeMarkerId, setActiveMarkerId] = useState<number | null>(null);
   const [pulsingCardId, setPulsingCardId] = useState<string | null>(null);
   const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [walkthroughStep, setWalkthroughStep] = useState(0);
   const [cleared, setCleared] = useState(false);
   const [inlineBanner, setInlineBanner] = useState<string | null>(null);
   const [hasHydrated, setHasHydrated] = useState(() => Boolean(initialSample));
@@ -508,6 +512,31 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
     notify(`Contradiction resolved — using "${resolvedValue}".`);
   }
 
+  function handleOpenWalkthrough() {
+    if (!analysis) {
+      const sample = SAMPLE_REQUESTS[0];
+      setInputText(sample.text);
+      const result = runOfflineAnalysis(sample.text);
+      commitAnalysis(result);
+      setIsEditingInput(false);
+    }
+    setWalkthroughStep(0);
+    setActiveTab("review");
+    setMobileView("review");
+    setWalkthroughOpen(true);
+  }
+
+  function handleChangeWalkthroughStep(nextStep: number) {
+    setWalkthroughStep(nextStep);
+    if (nextStep === 2) {
+      setActiveTab("reply");
+      setMobileView("reply");
+    } else {
+      setActiveTab("review");
+      setMobileView("review");
+    }
+  }
+
   const desktopTabs: Array<{ id: TabId; label: string; badge?: number }> = [
     { id: "review", label: "Review", badge: analysis?.forks.length || undefined },
     { id: "brief", label: "Brief" },
@@ -696,6 +725,17 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
                   </div>
                 )}
               </div>
+
+              {/* Judge walkthrough button */}
+              <button
+                type="button"
+                onClick={handleOpenWalkthrough}
+                className="br-btn-secondary !min-h-[40px] !px-3 !py-2 text-xs"
+              >
+                <IconCompass size={14} />
+                <span className="hidden lg:inline">Judge walkthrough</span>
+                <span className="lg:hidden">Tour</span>
+              </button>
 
               {/* Undo / Redo */}
               <div className="hidden items-center gap-1 sm:flex">
@@ -1269,6 +1309,13 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
         </main>
 
         {/* Mobile fixed bottom action bar respecting safe-area insets */}
+        <WalkthroughModal
+          open={walkthroughOpen}
+          stepIndex={walkthroughStep}
+          onChangeStep={handleChangeWalkthroughStep}
+          onClose={() => setWalkthroughOpen(false)}
+        />
+
         <div
           className="mobile-action-bar no-print pb-safe fixed right-0 bottom-0 left-0 z-30 flex items-center gap-2 border-t px-4 pt-2.5 backdrop-blur-md md:hidden"
           style={{
