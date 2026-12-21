@@ -4,15 +4,20 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { buildBriefMarkdown } from "@/lib/export";
 import { runOfflineAnalysis } from "@/lib/offline-engine";
+import { analyzeClientReply } from "@/lib/reply-engine";
 import { getSampleById, SAMPLE_REQUESTS, type SampleRequest } from "@/lib/samples";
 import {
   MAX_REQUEST_CHARS,
   SOURCE_LABELS,
   type AnalysisResult,
+  type Contradiction,
   type FieldKey,
+  type ReplyComparison,
+  type ReplyUpdate,
   type WorkspaceSnapshot,
 } from "@/lib/types";
 import { BriefTab } from "./BriefTab";
+import { ForkCard } from "./ForkCard";
 import {
   BrandLogo,
   IconAlert,
@@ -21,6 +26,7 @@ import {
   IconCheck,
   IconClock,
   IconCopy,
+  IconFork,
   IconRedo,
   IconSidebarToggle,
   IconSparkle,
@@ -32,13 +38,14 @@ import { ManuscriptPanel } from "./ManuscriptPanel";
 import { ProofLockBadge } from "./ProofLockBadge";
 import { QuestionsTab } from "./QuestionsTab";
 import { ReadinessRing } from "./ReadinessRing";
+import { ReplyTab } from "./ReplyTab";
 import { StatusPill } from "./StatusPill";
 import { ThemeToggle } from "./ThemeToggle";
 import { useToast } from "./Toast";
 
 const STORAGE_KEY = "briefready:workspace:v1";
 
-type TabId = "review" | "brief" | "questions";
+type TabId = "review" | "brief" | "questions" | "reply";
 type MobileViewId = "original" | TabId;
 
 export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string }) {
@@ -50,6 +57,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(() =>
     initialSample ? runOfflineAnalysis(initialSample.text) : null
   );
+  const [replyComparison, setReplyComparison] = useState<ReplyComparison | null>(null);
   const [history, setHistory] = useState<Array<AnalysisResult | null>>([]);
   const [future, setFuture] = useState<Array<AnalysisResult | null>>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -89,6 +97,9 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
             setAnalysis(parsed.analysis);
             setIsEditingInput(false);
           }
+          if (parsed.replyComparison) {
+            setReplyComparison(parsed.replyComparison);
+          }
         }
       } catch {
         // Ignore corrupt localStorage entries
@@ -108,14 +119,14 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
       const snapshot: WorkspaceSnapshot = {
         inputText,
         analysis,
-        replyComparison: null,
+        replyComparison,
         savedAt: new Date().toISOString(),
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
     } catch {
       // Ignore storage quota errors
     }
-  }, [inputText, analysis, hasHydrated]);
+  }, [inputText, analysis, replyComparison, hasHydrated]);
 
   // Close Load Sample dropdown on outside click or Escape
   useEffect(() => {
@@ -195,6 +206,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
 
       const result = (await response.json()) as AnalysisResult;
       commitAnalysis(result);
+      setReplyComparison(null);
       setIsEditingInput(false);
       setActiveTab("review");
       setMobileView("review");
@@ -210,6 +222,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
         "Network unavailable — analysed locally in Offline mode."
       );
       commitAnalysis(fallback);
+      setReplyComparison(null);
       setIsEditingInput(false);
       setActiveTab("review");
       setMobileView("review");
@@ -231,6 +244,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
     setFuture([]);
     setInputText("");
     setAnalysis(null);
+    setReplyComparison(null);
     setIsEditingInput(true);
     setActiveMarkerId(null);
     setMobileView("original");
@@ -272,8 +286,13 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
     setActiveTab("review");
     setMobileView("review");
     const targetField = analysis?.fields.find((f) => f.markerId === markerId);
-    if (targetField) {
-      const cardId = `field-card-${targetField.key}`;
+    const targetFork = analysis?.forks.find((fk) => fk.markerId === markerId);
+    const cardId = targetField
+      ? `field-card-${targetField.key}`
+      : targetFork
+        ? `fork-card-${targetFork.id}`
+        : null;
+    if (cardId) {
       setPulsingCardId(cardId);
       window.setTimeout(() => {
         document.getElementById(cardId)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -317,11 +336,192 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
     commitAnalysis({ ...analysis, extractedItems: nextItems });
   }
 
+  function handleChooseForkOption(forkId: string, optionId: string) {
+    if (!analysis) return;
+    const fork = analysis.forks.find((f) => f.id === forkId);
+    const opt = fork?.options.find((o) => o.id === optionId);
+    if (!fork || !opt) return;
+
+    const nextForks = analysis.forks.map((f) =>
+      f.id === forkId ? { ...f, selectedOptionId: optionId, customValue: null } : f
+    );
+    const nextFields = analysis.fields.map((field) =>
+      field.key === fork.fieldKey
+        ? {
+            ...field,
+            status: "confirmed" as const,
+            value: opt.briefValue,
+            source: "client_choice" as const,
+            chosenByClient: true,
+            userEdited: false,
+            quote: field.quote ?? fork.quote,
+            quoteVerified: field.quote ? field.quoteVerified : fork.quoteVerified,
+            quoteWarning: null,
+          }
+        : field
+    );
+    commitAnalysis({ ...analysis, forks: nextForks, fields: nextFields });
+    notify(`Confirmed "${opt.label}" — marked Chosen by client.`);
+  }
+
+  function handleChooseForkCustom(forkId: string, value: string) {
+    if (!analysis) return;
+    const fork = analysis.forks.find((f) => f.id === forkId);
+    if (!fork) return;
+
+    const nextForks = analysis.forks.map((f) =>
+      f.id === forkId ? { ...f, selectedOptionId: null, customValue: value } : f
+    );
+    const nextFields = analysis.fields.map((field) =>
+      field.key === fork.fieldKey
+        ? {
+            ...field,
+            status: "confirmed" as const,
+            value,
+            source: "client_choice" as const,
+            chosenByClient: true,
+            userEdited: true,
+            quote: field.quote ?? fork.quote,
+            quoteVerified: field.quote ? field.quoteVerified : fork.quoteVerified,
+            quoteWarning: null,
+          }
+        : field
+    );
+    commitAnalysis({ ...analysis, forks: nextForks, fields: nextFields });
+    notify("Custom reading confirmed as Client choice.");
+  }
+
+  function handleAnalyzeReply(replyText: string) {
+    if (!analysis || !replyText.trim()) return;
+    const comparison = analyzeClientReply(analysis, replyText);
+    setReplyComparison(comparison);
+    const cCount = comparison.contradictions.length;
+    if (cCount > 0) {
+      notify(
+        `Reply compared — ${cCount} contradiction${cCount === 1 ? "" : "s"} need your decision.`,
+        "warning"
+      );
+    } else {
+      notify(
+        `Reply compared — ${comparison.verifiedReplyQuotes}/${comparison.totalReplyQuotes} reply quotes verified.`
+      );
+    }
+  }
+
+  function handleApplyReplyUpdate(update: ReplyUpdate) {
+    if (!analysis || !replyComparison) return;
+    const nextFields = analysis.fields.map((f) =>
+      f.key === update.fieldKey
+        ? {
+            ...f,
+            status: update.quoteVerified ? ("confirmed" as const) : ("unclear" as const),
+            value: update.quoteVerified ? update.newValue : "To be confirmed",
+            quote: update.replyQuote,
+            quoteVerified: update.quoteVerified,
+            quoteWarning: update.quoteVerified ? null : "Quote could not be verified",
+            source: "client_reply" as const,
+            fromReply: true,
+            userEdited: false,
+            interpretation: "Updated from client reply.",
+          }
+        : f
+    );
+    commitAnalysis({ ...analysis, fields: nextFields });
+    setReplyComparison({
+      ...replyComparison,
+      updates: replyComparison.updates.map((u) => (u.id === update.id ? { ...u, applied: true } : u)),
+    });
+    notify("Applied verified client reply update.");
+  }
+
+  function handleApplyAllReplyUpdates() {
+    if (!analysis || !replyComparison) return;
+    const pending = replyComparison.updates.filter((u) => !u.applied);
+    if (pending.length === 0) return;
+
+    const updateByKey = new Map(pending.map((u) => [u.fieldKey, u]));
+    const nextFields = analysis.fields.map((f) => {
+      const upd = updateByKey.get(f.key);
+      if (!upd) return f;
+      return {
+        ...f,
+        status: upd.quoteVerified ? ("confirmed" as const) : ("unclear" as const),
+        value: upd.quoteVerified ? upd.newValue : "To be confirmed",
+        quote: upd.replyQuote,
+        quoteVerified: upd.quoteVerified,
+        quoteWarning: upd.quoteVerified ? null : "Quote could not be verified",
+        source: "client_reply" as const,
+        fromReply: true,
+        userEdited: false,
+        interpretation: "Updated from client reply.",
+      };
+    });
+    commitAnalysis({ ...analysis, fields: nextFields });
+    setReplyComparison({
+      ...replyComparison,
+      updates: replyComparison.updates.map((u) => ({ ...u, applied: true })),
+    });
+    notify(`Applied ${pending.length} update${pending.length === 1 ? "" : "s"} from client reply.`);
+  }
+
+  function handleResolveContradiction(contradiction: Contradiction, side: "previous" | "reply") {
+    if (!analysis) return;
+    const resolvedValue = side === "previous" ? contradiction.previousValue : contradiction.replyValue;
+    const resolvedQuote = side === "previous" ? contradiction.previousQuote : contradiction.replyQuote;
+    const isFromReply = side === "reply" && Boolean(replyComparison);
+
+    const nextFields = analysis.fields.map((f) =>
+      f.key === contradiction.fieldKey
+        ? {
+            ...f,
+            status: "confirmed" as const,
+            value: resolvedValue,
+            quote: resolvedQuote,
+            quoteVerified: true,
+            quoteWarning: null,
+            source: isFromReply ? ("client_reply" as const) : ("client_choice" as const),
+            fromReply: isFromReply,
+            chosenByClient: !isFromReply,
+            interpretation: `Contradiction resolved by you (${side === "previous" ? "kept previous" : "accepted new reply"}).`,
+          }
+        : f
+    );
+
+    const nextSourceContradictions = analysis.contradictionsInSource.map((c) =>
+      c.id === contradiction.id ? { ...c, resolved: true, chosenSide: side, resolvedValue } : c
+    );
+
+    commitAnalysis({
+      ...analysis,
+      fields: nextFields,
+      contradictionsInSource: nextSourceContradictions,
+    });
+
+    if (replyComparison) {
+      setReplyComparison({
+        ...replyComparison,
+        contradictions: replyComparison.contradictions.map((c) =>
+          c.id === contradiction.id ? { ...c, resolved: true, chosenSide: side, resolvedValue } : c
+        ),
+      });
+    }
+    notify(`Contradiction resolved — using "${resolvedValue}".`);
+  }
+
   const desktopTabs: Array<{ id: TabId; label: string; badge?: number }> = [
-    { id: "review", label: "Review" },
+    { id: "review", label: "Review", badge: analysis?.forks.length || undefined },
     { id: "brief", label: "Brief" },
     { id: "questions", label: "Questions", badge: analysis?.questions.length },
+    {
+      id: "reply",
+      label: "Reply",
+      badge: replyComparison?.contradictions.filter((c) => !c.resolved).length || undefined,
+    },
   ];
+
+  const matchingSample = SAMPLE_REQUESTS.find(
+    (s) => s.text.trim() === (analysis?.originalText ?? inputText).trim()
+  );
 
   function handleTabKeyDown(e: React.KeyboardEvent, idx: number) {
     if (e.key === "ArrowRight") {
@@ -554,6 +754,7 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
                 { id: "review", label: "Review" },
                 { id: "brief", label: "Brief" },
                 { id: "questions", label: analysis ? `Questions (${analysis.questions.length})` : "Questions" },
+                { id: "reply", label: "Reply" },
               ] as Array<{ id: MobileViewId; label: string }>
             ).map((pill) => {
               const selected = mobileView === pill.id;
@@ -821,22 +1022,47 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
                       <div className="mb-2 flex items-center gap-2">
                         <IconAlert size={15} />
                         <span className="mono-label" style={{ color: "var(--missing)" }}>
-                          Needs your decision · {analysis.contradictionsInSource.length} contradiction{analysis.contradictionsInSource.length === 1 ? "" : "s"} in request
+                          Needs your decision · {analysis.contradictionsInSource.filter((c) => !c.resolved).length} open contradiction{analysis.contradictionsInSource.filter((c) => !c.resolved).length === 1 ? "" : "s"} in request
                         </span>
                       </div>
-                      <div className="space-y-2">
+                      <div className="space-y-2.5">
                         {analysis.contradictionsInSource.map((c) => (
                           <div
                             key={c.id}
                             className="rounded-lg border p-3 text-xs"
-                            style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
+                            style={{ backgroundColor: "var(--surface)", borderColor: c.resolved ? "var(--confirmed-border)" : "var(--border)" }}
                           >
-                            <p className="font-medium" style={{ color: "var(--text)" }}>
-                              {c.explanation}
-                            </p>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-medium" style={{ color: "var(--text)" }}>
+                                {c.explanation}
+                              </p>
+                              {c.resolved && (
+                                <span className="mono-label" style={{ color: "var(--confirmed)" }}>
+                                  Resolved: {c.resolvedValue}
+                                </span>
+                              )}
+                            </div>
                             <p className="mt-1" style={{ color: "var(--muted)" }}>
                               &ldquo;{c.previousValue}&rdquo; vs &ldquo;{c.replyValue}&rdquo; — never auto-resolved.
                             </p>
+                            {!c.resolved && (
+                              <div className="mt-2.5 flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleResolveContradiction(c, "previous")}
+                                  className="br-btn-secondary !min-h-[34px] !px-3 !py-1 text-xs"
+                                >
+                                  Use &ldquo;{c.previousValue}&rdquo;
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleResolveContradiction(c, "reply")}
+                                  className="br-btn-secondary !min-h-[34px] !px-3 !py-1 text-xs"
+                                >
+                                  Use &ldquo;{c.replyValue}&rdquo;
+                                </button>
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -943,6 +1169,38 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
                         })}
                       </div>
 
+                      {/* Signature Component: Interpretation Forks */}
+                      {analysis.forks.length > 0 && (
+                        <section aria-labelledby="forks-heading" className="space-y-3 pt-1">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <IconFork size={16} />
+                              <h2 id="forks-heading" className="text-base font-semibold tracking-tight">
+                                Interpretation Forks
+                              </h2>
+                            </div>
+                            <span className="mono-label" style={{ color: "var(--unclear)" }}>
+                              {analysis.forks.filter((f) => !f.selectedOptionId && !f.customValue).length} open · nothing enters brief unselected
+                            </span>
+                          </div>
+                          <div className="space-y-3">
+                            {analysis.forks.map((fork) => (
+                              <ForkCard
+                                key={fork.id}
+                                fork={fork}
+                                highlighted={
+                                  pulsingCardId === `fork-card-${fork.id}` ||
+                                  (fork.markerId !== null && activeMarkerId === fork.markerId)
+                                }
+                                onChooseOption={handleChooseForkOption}
+                                onChooseCustom={handleChooseForkCustom}
+                                onJumpToMarker={handleJumpToMarker}
+                              />
+                            ))}
+                          </div>
+                        </section>
+                      )}
+
                       {/* Extracted details summary */}
                       {analysis.extractedItems.length > 0 && (
                         <div className="br-card p-4 sm:p-5">
@@ -991,6 +1249,18 @@ export function WorkspaceClient({ initialSampleId }: { initialSampleId?: string 
 
                   {activeTab === "questions" && (
                     <QuestionsTab analysis={analysis} onNotify={(m) => notify(m, "success")} />
+                  )}
+
+                  {activeTab === "reply" && (
+                    <ReplyTab
+                      analysis={analysis}
+                      comparison={replyComparison}
+                      suggestedReply={matchingSample?.suggestedReply}
+                      onAnalyzeReply={handleAnalyzeReply}
+                      onApplyUpdate={handleApplyReplyUpdate}
+                      onApplyAllUpdates={handleApplyAllReplyUpdates}
+                      onResolveContradiction={handleResolveContradiction}
+                    />
                   )}
                 </div>
               )}
